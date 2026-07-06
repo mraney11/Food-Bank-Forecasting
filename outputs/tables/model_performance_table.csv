@@ -1,0 +1,5 @@
+model,metric,value
+Primary Model,R-squared,0.799030822676445
+Primary Model,Adjusted R-squared,0.7947181793862399
+Secondary Model (Simple),R-squared,0.541519858818109
+Secondary Model (Simple),Adjusted R-squared,0.5376344338928387

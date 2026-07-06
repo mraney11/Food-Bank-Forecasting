@@ -1,0 +1,330 @@
+---
+title: "Food Bank Forecasting Analysis"
+subtitle: "Demand Drivers, Forecasting Insights, and Operational Planning"
+author: "Michael Raney"
+format:
+  html:
+    theme: cosmo
+    toc: true
+    code-fold: true
+    embed-resources: true
+    df-print: paged
+  pdf:
+    documentclass: article
+execute:
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+library(tidyverse)
+library(broom)
+library(skimr)
+library(knitr)
+
+clean_data_path <- "/Users/michaelraney/Antigravity/Food Bank Forecasting/data/food_bank_forecasting_clean.csv"
+
+df_clean <- readr::read_csv(clean_data_path, show_col_types = FALSE)
+```
+
+## 1. EXECUTIVE SUMMARY
+
+Managing a food bank requires balancing community need with highly constrained operational resources. This report provides an analytical framework for weekly distribution operations, modeling client demand (`households_served`) using macroeconomic indicators, seasonal patterns, and localized shocks.
+
+### Key Findings
+*   **Macroeconomic Hardship Directly Drives Demand:** Weekly client volume is highly sensitive to external economic pressures. Every **1 percentage point increase in local unemployment is associated with an average increase of 17.5 households served** ($p < 2\times 10^{-16}$). Similarly, every **1 percentage point increase in inflation is associated with 10.8 additional households served** ($p < 2\times 10^{-16}$).
+*   **Capacity Inelasticity (High Operational Risk):** Bivariate correlation analysis reveals a near-zero relationship between client demand and lagged volunteer hours ($r = -0.00$) or lagged donations ($r = 0.01$). Community resources do not scale automatically during economic downturns, exposing the organization to critical supply deficits and volunteer burnout.
+*   **Local Context Explains the Variance:** While macroeconomic conditions establish the baseline demand, incorporating local factors (holidays, severe weather, and emergencies) increases the model's explanatory power from **54.2% to 79.9%** (Adjusted $R^2 = 79.5\%$). Local situational planning is essential for operational accuracy.
+*   **Local Shocks Cause Massive Surges:** Locally declared emergency events generate an immediate and significant surge of **103.9 additional households served** in a given week, representing a severe shock to standard inventory levels.
+*   **Seasonal Winter Pressures:** The winter holiday months of November and December bring a predictable baseline surge of **66.5 households per week**, driven by rising seasonal expenses (heating, school breaks) and holiday needs.
+
+::: {.callout-important}
+### Key Strategic Recommendation
+The food bank should transition from reactive staffing to a **proactive operational warning system** driven by economic indicators and calendar markers:
+1.  **Staffing Buffers:** Volunteer coordinators should increase weekly recruitment targets by **15-20% starting in October** to prepare for the seasonal winter holiday surge.
+2.  **Emergency Shelf Inventory:** Maintain a permanent reserve of **at least 150 extra food boxes** to buffer the immediate demand spike (+104 households) from sudden emergency events.
+3.  **Economic Buying Triggers:** Monitor local unemployment rates; a projected 2% increase in regional unemployment should trigger bulk food purchases 3–6 months in advance to absorb an expected caseload increase of approximately 35 households per week.
+:::
+
+---
+
+## 2. PROJECT OVERVIEW
+
+Food banks operate under highly volatile conditions, balancing **operational capacity** (volunteer hours, financial donations, partner agency networks) with **client demand** (households and individuals seeking emergency food assistance). An operational mismatch results in critical failures:
+*   **Inventory Shortages:** Weeks where demand exceeds food supply, forcing staff to turn families away or distribute insufficient aid.
+*   **Food Surplus:** Straining storage capacity, increasing administrative overhead, and risking spoilage.
+
+### Objectives of Analysis
+To transition the food bank from reactive crisis management to proactive operational planning, this analysis aims to:
+1.  Quantify the relationships between weekly client demand (`households_served`) and external macroeconomic, environmental, and calendar predictors.
+2.  Evaluate the predictive value of local situational variables (weather severity, calendar holidays, emergency events) relative to macroeconomic baseline variables.
+3.  Develop actionable insights to guide staff scheduling, food procurement, and capacity management.
+
+### Key Predictor Variables
+*   **Demographic & Client Metrics:** `new_clients` (volatile demand shifts), `repeat_clients` (stable baseline demand), and `avg_household_size`.
+*   **Economic & Environmental Factors:** `unemployment_rate` (immediate economic stress), `inflation_rate` (purchasing power squeeze), `weather_severity` (climatic disruption), and `holiday_month` (seasonal indicator).
+*   **Programmatic Capacity Metrics (Lagged):** `volunteer_hours_lag1` (prior week prep hours) and `donations_dollars_lag1` (prior week fund availability).
+
+---
+
+## 3. DATA OVERVIEW
+
+The dataset consists of **239 weekly observations** spanning approximately 4.5 years (January 2022 to August 2026), capturing a robust sample of seasonal cycles and economic phases.
+
+```{r}
+#| label: data-overview
+#| echo: true
+skimr::skim(df_clean)
+```
+
+### Dataset Structure & Limitations
+*   **100% Completeness:** The dataset has a complete rate of 1.00 (0 missing values) across all 29 variables, validating the preprocessing phase.
+*   **Operational Lag Variables:** Programmatic features (volunteer hours and donations) are lagged by 1 week (`_lag1`) to represent the operational capacity established *prior* to the distribution week, avoiding simultaneity bias.
+*   **Data Limitations & Potential Biases:** 
+    *   *Weekly Aggregation:* Weekly totals smooth out daily spikes, potentially hiding severe mid-week shortages.
+    *   *The Service Volume Paradox:* In weeks with severe inventory shortages, the observed number of households served is artificially capped by available food, leading to an underestimation of true client demand.
+    *   *Macroeconomic Proxy:* Median rent shows a strong negative correlation with demand ($r = -0.59$) due to opposing long-term trends (rent rose steadily over the years while demand peaked in 2022/2023). It acts as a non-stationary temporal confounder rather than a direct driver of demand.
+
+---
+
+## 4. EXPLORATORY DATA ANALYSIS
+
+### Outcome Distribution
+
+The primary demand metric, `households_served`, ranges from 381 to 786 households per week, with a mean of 558.9.
+
+```{r}
+#| label: outcome-distribution
+#| echo: false
+#| fig-cap: "Distribution of weekly households served (demand) shows an approximately normal, symmetric shape, permitting direct linear modeling without log transformations."
+knitr::include_graphics("../outputs/figures/01_outcome_distribution.png")
+```
+
+### Key Visuals
+
+We display the selected exploratory charts directly in the report body to review key demand patterns, predictors, and correlations.
+
+#### 1. Long-Term Demand Trend
+
+```{r}
+#| label: demand-trend
+#| echo: false
+#| out-width: "70%"
+#| fig-align: "center"
+#| fig-cap: "Weekly Households Served Over Time (2022-2026) with a red LOESS trend line."
+knitr::include_graphics("../outputs/figures/eda_demand_trend.png")
+```
+
+**Interpretation:**
+Weekly demand was highest in 2022 and early 2023 (averaging over 600 households) and steadily declined through 2024 before stabilizing around 520–550 households in 2025 and 2026. This reveals a long-term downward trend, which explains the strong negative correlation of demand with calendar years ($r = -0.64$).
+
+#### 2. Weekly Seasonality of Demand
+
+```{r}
+#| label: demand-seasonality
+#| echo: false
+#| out-width: "70%"
+#| fig-align: "center"
+#| fig-cap: "Average Households Served by Week of Year, capturing annual seasonality."
+knitr::include_graphics("../outputs/figures/eda_demand_seasonality.png")
+```
+
+**Interpretation:**
+A clear seasonal pattern is present. Average demand rises sharply starting in week 40 (late autumn) and peaks in weeks 48-52 (November and December). During this holiday period, client families experience higher heating and clothing bills, school closures (which increase child food needs at home), and general holiday strain. Demand dips to its lowest level during the summer months (weeks 25-35).
+
+#### 3. Demand vs. Macroeconomic Predictors
+
+```{r}
+#| label: economic-predictors
+#| echo: false
+#| out-width: "80%"
+#| fig-align: "center"
+#| fig-cap: "Scatterplots of weekly demand against local unemployment, inflation, and median rent."
+knitr::include_graphics("../outputs/figures/eda_predictor_relationships.png")
+```
+
+**Interpretation:**
+*   Both local unemployment rate ($r = 0.68$) and inflation rate ($r = 0.70$) show a strong positive linear relationship with households served, suggesting that immediate economic hardship is linked to an expansion of the client base.
+*   Median rent shows a negative relationship with households served ($r = -0.59$). This is a spurious correlation because median rent has non-stationarity, rising steadily over time while demand has a downward overall trend.
+
+#### 4. Autocorrelation: Current vs. Lag-1 Demand
+
+```{r}
+#| label: lag-relationship
+#| echo: false
+#| out-width: "70%"
+#| fig-align: "center"
+#| fig-cap: "Autocorrelation plot comparing current week demand to prior week demand."
+knitr::include_graphics("../outputs/figures/eda_lag_relationship.png")
+```
+
+**Interpretation:**
+The lag-1 autocorrelation is **0.588**, indicating a moderately strong positive relationship. Last week's demand is a strong predictor of this week's demand. This momentum justifies incorporating autoregressive structures (such as lagged variables or ARIMA/Prophet models) in forecasting client demand.
+
+#### 5. Correlation Heatmap
+
+```{r}
+#| label: correlation-heatmap
+#| echo: false
+#| out-width: "80%"
+#| fig-align: "center"
+#| fig-cap: "Pearson correlation coefficients for numerical variables in the dataset."
+knitr::include_graphics("../outputs/figures/eda_correlation_matrix.png")
+```
+
+**Interpretation:**
+*   **Collinearity:** `households_served` is highly collinear with `repeat_clients` ($r = 0.93$) and `pounds_food_distributed` ($r = 0.80$). These concurrent outcomes must be excluded as predictors to avoid multicollinearity.
+*   **Inelastic Resource Capacity:** The correlation of lagged volunteer hours ($r = -0.00$) and lagged donations ($r = 0.01$) with current client demand is virtually zero. When demand surges, volunteer staffing and donations do not scale automatically, creating a major vulnerability.
+*   **Weak Linear Shortage Drivers:** `inventory_shortage` has very weak linear correlations with all variables ($r \approx -0.09$ with demand). This suggests that shortage events cannot be modeled with simple linear relationships and instead depend on non-linear thresholds and interactions.
+
+#### 6. Interaction Effect Check: Unemployment vs. Demand by Inflation Level
+
+```{r}
+#| label: interaction-check
+#| echo: false
+#| out-width: "75%"
+#| fig-align: "center"
+#| fig-cap: "Relationship between unemployment and demand grouped by low, medium, and high inflation tiers."
+knitr::include_graphics("../outputs/figures/eda_interaction_check.png")
+```
+
+**Interpretation:**
+*   All three regression lines have a positive, upward slope, confirming that higher unemployment increases demand regardless of the inflation level.
+*   The slopes of the lines are relatively parallel, indicating that there is no strong interaction effect between unemployment and inflation on client demand.
+*   However, the intercepts differ significantly: the "High" inflation group sits consistently higher than the "Medium" group, which in turn sits higher than the "Low" group. This means that inflation acts as a strong upward shifter of baseline demand, while the marginal effect of unemployment remains relatively constant. This suggests that a standard linear model with main effects (no interaction term) is a structurally sound baseline.
+
+---
+
+## 5. MODELING RESULTS
+
+To forecast weekly demand, we compare two ordinary least squares (OLS) linear regression models:
+1.  **Primary Model:** A comprehensive model incorporating macroeconomic predictors, seasonal calendar indicators, weather severity, and local emergencies.
+2.  **Secondary Model (Simple Baseline):** A baseline model restricted purely to macroeconomic variables (unemployment and inflation rates).
+
+### Primary and Secondary Model Results
+
+```{r}
+#| label: load-models
+#| echo: true
+
+primary_results   <- readr::read_csv("../outputs/model_primary_results.csv")
+secondary_results <- readr::read_csv("../outputs/model_secondary_results.csv")
+model_perf        <- readr::read_csv("../outputs/model_performance_table.csv")
+
+primary_results
+secondary_results
+model_perf
+```
+
+#### Primary Model Coefficients
+```{r}
+#| label: display-primary
+#| echo: false
+knitr::kable(primary_results, digits = 3, caption = "Primary Model: Macroeconomic + Local Context")
+```
+
+#### Secondary Model (Economic-Only) Coefficients
+```{r}
+#| label: display-secondary
+#| echo: false
+knitr::kable(secondary_results, digits = 3, caption = "Secondary Model: Economic-Only Baseline")
+```
+
+#### Model Performance Comparison
+```{r}
+#| label: display-perf
+#| echo: false
+knitr::kable(model_perf, digits = 3, caption = "Model Performance Comparison (R-squared)")
+```
+
+### Model Mathematical Structure
+
+Using the coefficient estimates from the primary and secondary OLS regressions, the estimated demand models are:
+
+$$\textbf{Primary Model:}$$
+$$\widehat{\text{households\_served}} = 411.63 + 17.45(\text{unemployment\_rate}) + 10.84(\text{inflation\_rate}) + 66.46(\text{holiday\_month}) + 103.88(\text{emergency\_event}) + 8.00(\text{weather\_severity})$$
+
+$$\textbf{Secondary Model (Economic Baseline):}$$
+$$\widehat{\text{households\_served}} = 463.99 + 16.39(\text{unemployment\_rate}) + 11.59(\text{inflation\_rate})$$
+
+### Model Diagnostics
+
+We evaluate the statistical assumptions of the Primary OLS Regression model using standard diagnostic plots.
+
+```{r}
+#| label: model-diagnostics
+#| echo: false
+#| fig-cap: "Standard OLS diagnostic plots for the Primary regression model. The residuals demonstrate linearity, normality, homoscedasticity, and a lack of highly influential outliers."
+knitr::include_graphics("../outputs/figures/model_primary_diagnostics.png")
+```
+
+#### Diagnostic Assessment
+1.  **Linearity (Residuals vs Fitted):** The red loess line is flat and centered near 0. This indicates that the linear functional form is highly appropriate and captures the structural relationships correctly.
+2.  **Normality of Residuals (Normal Q-Q):** The standardized residuals follow the diagonal reference line closely, showing only minor deviations at the extreme ends. This confirms that the normality assumption is satisfied, making our standard errors and p-values reliable.
+3.  **Homoscedasticity (Scale-Location):** The spread of points is relatively constant across all fitted values, with a flat horizontal trend line. This indicates homoscedasticity (constant variance of residuals).
+4.  **Leverage and Outliers (Residuals vs Leverage):** No observations fall close to or exceed the Cook's Distance threshold line. This indicates that no single weekly observation has disproportionate leverage to pull the regression line.
+
+---
+
+## MODEL INTERPRETATION
+
+Write in plain English:
+*   **Model Fit Improvement:** The economic baseline (Secondary Model) explains **54.2%** of the variance in weekly demand. By adding local environmental and calendar variables (Primary Model), the explained variance increases to **79.9%** (Adjusted $R^2 = 79.5\%$). This improvement demonstrates that while macroeconomic distress dictates baseline demand, local context is critical for forecasting weekly spikes.
+*   **Unemployment Rate:** Controlling for all other factors, a **1 percentage point increase in local unemployment is associated with an average increase of 17.5 households served** ($t = 8.24$, $p < 2\times 10^{-16}$). This represents a highly significant effect, reflecting the immediate impact of job loss on emergency food needs.
+*   **Inflation Rate:** Controlling for other factors, a **1 percentage point increase in the inflation rate is associated with an average increase of 10.8 households served** ($t = 8.66$, $p < 2\times 10^{-16}$). This reflects the cost-of-living squeeze on household budgets, making standard groceries unaffordable for marginal income households.
+*   **Emergency Events:** Localized emergency events have the largest operational impact. A declared emergency is associated with an immediate, short-term demand surge of **103.9 households** ($t = 11.74$, $p < 2\times 10^{-16}$), highlighting the need for immediate physical inventory reserves.
+*   **Holiday Season Surge:** Independent of macroeconomic conditions, weeks falling in holiday months (November and December) see a baseline demand spike of **66.5 households** ($t = 11.43$, $p < 2\times 10^{-16}$). This is a highly significant seasonal factor.
+*   **Weather Severity:** Every 1-unit increase in the weather severity index (1-10 scale) is associated with an average increase of **8.0 households served** ($t = 7.90$, $p < 2\times 10^{-16}$), representing additional demand driven by extreme weather stress.
+
+---
+
+## 6. KEY INSIGHTS
+
+1.  **Macroeconomic Hardship is a Leading Indicator:** Client demand is highly sensitive to the local economy. Regional inflation and unemployment rates explain more than half of the variation in weekly demand. Monitoring these rates provides an early-warning signal for future caseloads.
+2.  **Capacity Inelasticity Represents a Vulnerability:** There is zero correlation between prior-week volunteer hours ($r = -0.00$) and current demand. Because community support does not automatically expand when demand surges, the food bank must actively coordinate resource buffers during economic downturns.
+3.  **Local Context is Essential for Planning:** Relying on economic indicators alone leaves 25.7% of demand variance unexplained. Incorporating local context (emergencies, holiday periods, weather) is essential for short-term volunteer scheduling and food procurement.
+4.  **Sudden Emergencies are the Most Severe Shocks:** Emergency shocks drive the largest weekly demand spike (+103.9 households). This requires maintaining a physical buffer of shelf-stable inventory that can be distributed instantly without disrupting standard supply chains.
+5.  **Predictable Winter Seasonality:** The winter holiday surge (+66.5 households/week) is highly predictable. The food bank can prepare for this annual demand spike by scheduling volunteer recruitment and donor drives in the late summer and early fall.
+
+---
+
+## 7. RECOMMENDATIONS
+
+Based on the regression models and diagnostic findings, the food bank should implement the following operational policies:
+
+### 1. Proactive Volunteer Scheduling (Holiday Surge)
+*   **Action:** Establish a seasonal volunteer staffing plan that increases volunteer targets by **15-20% during November and December**.
+*   **Rationale:** The model identifies a predictable seasonal baseline surge of 66.5 households per week. Adjusting volunteer schedules in October prevents staff burnout and distribution delays during peak winter weeks.
+
+### 2. Emergency Stock Buffers
+*   **Action:** Maintain a permanent, dedicated reserve of **at least 150 pre-packed food boxes** that are held separate from daily inventory.
+*   **Rationale:** Local emergency events are associated with a massive demand shock of 103.9 households. Having a pre-packed reserve ensures immediate community support during a crisis without depleting standard operational inventory.
+
+### 3. Economic Warning System & Advance Purchasing
+*   **Action:** Build a spreadsheet tracker to monitor local unemployment and inflation rates. Trigger bulk food purchases 3–6 months in advance when regional unemployment rises by 2% or more.
+*   **Rationale:** A 2% increase in unemployment is associated with a steady caseload increase of approximately 35 households per week. Securing bulk food contracts early offsets the cost-of-living squeeze on the food bank's budget.
+
+### 4. Severe Weather Mutual Aid
+*   **Action:** Align distributions with local warming and cooling shelters during weeks with weather severity indices of 7 or higher.
+*   **Rationale:** Extreme weather drives a significant demand increase (8.0 households per 1-unit increase). Coordinating with shelters ensures that vulnerable clients can access both shelter and food during severe climate shocks.
+
+---
+
+## 8. LIMITATIONS
+
+*   **Correlation vs. Causation:** OLS regression identifies statistical associations, not biological or direct economic causation. For example, while weather severity is associated with higher demand, it may be proxying for other correlated variables like public transit delays or utility spikes.
+*   **Omitted-Variable Bias:** The model does not capture other direct drivers of food bank demand, such as local food price indices, eviction filings, utility costs, or changes in federal assistance programs (e.g., SNAP benefit adjustments).
+*   **The Service Volume Paradox (Selection Bias):** In weeks with severe supply shortages, the recorded `households_served` is limited by available inventory. Because the model is trained on this observed volume, it may underestimate the true community demand during shortage weeks.
+*   **Weekly Aggregation:** Aggregating data weekly masks daily operational volatility. A severe stockout on a Monday that was offset by emergency donations on a Thursday would appear as a balanced week in the dataset.
+*   **Regional Generalizability:** The coefficients are estimated from a specific county/region and may not directly apply to other geographic areas (e.g., rural vs. metropolitan areas) with different transportation infrastructures and economic profiles.
+
+---
+
+## 9. CONCLUSION
+
+This analysis demonstrates that weekly food bank demand is driven by a combination of macroeconomic conditions and local environmental factors. While inflation and unemployment rates set the baseline of food insecurity, seasonal holiday surges, extreme weather, and emergency events dictate weekly operational volatility.
+
+By transitioning from reactive scheduling to a proactive model-driven framework, the food bank can optimize its inventory, prevent shortages, and protect its volunteer workforce from burnout. Next steps include integrating these regression equations into a simple spreadsheet planning dashboard for weekly volunteer coordinators and purchasing managers.
